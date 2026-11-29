@@ -4,6 +4,7 @@ UI and API test automation built with **Playwright** and **TypeScript**:
 
 - **UI tests** for the [Sauce Demo](https://www.saucedemo.com) e-commerce site, using the Page Object Model
 - **API tests** for the [Restful Booker](https://restful-booker.herokuapp.com) booking API, using the same object-model idea for API calls
+- **Network mocking tests** that intercept browser requests with `page.route()` to test mocked data, server errors, network failures and blocked images
 
 Tests run in GitHub Actions on every push and pull request to `main`: UI tests in Chromium, Firefox and WebKit, and API tests in their own `api` project with no browser.
 
@@ -42,6 +43,20 @@ All API tests are tagged `@api`.
 
 The demo API is shared by everyone, so tests never depend on a fixed booking id: they create their own booking or take an id from the current list.
 
+### Network mocking tests
+
+These tests use `page.route()` to catch requests the browser makes and decide what comes back. Sauce Demo has its product data built into the page (no product API), so the data mocking tests use Playwright's demo app at [demo.playwright.dev/api-mocking](https://demo.playwright.dev/api-mocking/), which loads a fruit list from `api/v1/fruits`.
+
+| Test | How | What it checks |
+|------|-----|----------------|
+| Mocked fruit list | `route.fulfill({ json })` returns a made-up list; the real server is never called | The page shows exactly the mocked fruits, and none of the real ones |
+| Add a fruit to the real list | `route.fetch()` gets the real response, one fruit is added, `route.fulfill()` sends the changed list | The added fruit is the last item, and the page shows the real count + 1 |
+| Server error | `route.fulfill({ status: 500 })` | `waitForResponse` confirms the 500, the page shows no fruits and stays on "Loading..." |
+| Network failure | `route.abort()` | `waitForEvent('requestfailed')` confirms the request failed, the page shows no fruits and stays on "Loading..." |
+| Sauce Demo without images | `route.abort()` for every `.png`/`.jpg`/`.jpeg` request, using the saved login | All 6 products still show, at least 6 images were blocked (`expect.poll`), and add to cart still works |
+
+**Finding:** when the fruit API returns 500 or fails, the demo app shows "Loading..." forever with no error message. A user would expect an error message or a retry option.
+
 ## Framework design
 
 - **Page Object Model**: each page has its own class in `Pages/` with its locators and actions. Tests only call page methods and assert.
@@ -56,6 +71,7 @@ The demo API is shared by everyone, so tests never depend on a fixed booking id:
 - **API object model**: `Api/AuthApi.ts` and `Api/BookingApi.ts` hold the API calls, the same way page classes hold page actions. `AuthApi.getToken()` logs in and returns the token. `BookingApi` methods (get, create, update, delete) only send the request and return the response; the test decides which status is expected. That is how one `updateBookingDetails()` method is used for both the 200 (valid token) and the 403 (wrong token) checks.
 - **API fixtures**: `Fixture/ApiFixture.ts` builds the API classes from Playwright's `request` fixture, so API tests receive them as parameters, like the page fixtures.
 - **Separate API project**: the `api` project in `playwright.config.ts` runs only `tests/api/`, with the API base URL and an `Accept: application/json` header. It has no browser and no login session, and the browser projects ignore `tests/api/`, so API tests run once instead of once per browser.
+- **Network mocking**: `page.route()` is always set before `page.goto()`, so the first request is already caught. Firefox also requests the site icon, so the image test checks "at least 6" blocked images instead of an exact count that would differ between browsers.
 - **Test data**: users (valid, invalid, locked) are in `TestData/UserData.json`. Page URLs are in `TestData/testData.ts` and are relative, so they work with `baseURL`. API request bodies are in `TestData/BookingData.json` and `TestData/UpdateBookingData.json`.
 
 ## Project structure
@@ -73,8 +89,11 @@ The demo API is shared by everyone, so tests never depend on a fixed booking id:
 │   ├── Login.spec.ts    Invalid and locked user login
 │   ├── Cart.spec.ts     Add to cart through order complete
 │   ├── Sort.spec.ts     Data-driven sorting tests
-│   └── api/
-│       └── booking.spec.ts   Restful Booker API tests
+│   ├── api/
+│   │   └── booking.spec.ts   Restful Booker API tests
+│   └── mock/
+│       ├── fruit.spec.ts       Mocked, changed, 500 and failed API responses
+│       └── blockImage.spec.ts  Sauce Demo with all images blocked
 ├── playwright.config.ts
 └── .github/workflows/   CI pipeline
 ```
@@ -96,6 +115,7 @@ npx playwright test --project=chromium      # UI tests in one browser
 npx playwright test --project=api           # only API tests
 npx playwright test --grep @api             # only tests tagged @api
 npx playwright test Cart                    # one spec file (Login, Cart or Sort)
+npx playwright test tests/mock              # only the network mocking tests
 ENV=qa npx playwright test                  # qa environment
 npx playwright test --grep @smoke           # only tests tagged @smoke
 npx playwright test --headed                # watch the browser
