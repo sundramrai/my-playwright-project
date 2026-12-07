@@ -57,6 +57,18 @@ These tests use `page.route()` to catch requests the browser makes and decide wh
 
 **Finding:** when the fruit API returns 500 or fails, the demo app shows "Loading..." forever with no error message. A user would expect an error message or a retry option.
 
+### Two-user chat test (WebSocket)
+
+`tests/chat/twoUserChat.spec.ts` checks a real-time chat between two users. Each user gets their own browser context (separate session and socket). There is no real chat server: the page is served with `context.route()`, and `context.routeWebSocket()` catches the socket so the test relays each message to everyone in the room.
+
+| Step | What it checks |
+|------|----------------|
+| A sends, B receives | The message shows on A's page and arrives on B's page (web-first `expect`, no sleeps) |
+| B replies, A receives | Same in the other direction |
+| Sender vs receiver | The same message is `outgoing` on A's page and `incoming` on B's page (found with `filter({ hasText })`) |
+
+Checked that it fails when broken: if the relay sends a message back only to its sender, the test fails at "B receives".
+
 ## Framework design
 
 - **Page Object Model**: each page has its own class in `Pages/` with its locators and actions. Tests only call page methods and assert.
